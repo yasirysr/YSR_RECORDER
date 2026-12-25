@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YSR voice recorder</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;padding:24px;text-align:center;background:#f6f7f9;color:#111}
+button{font-size:20px;padding:18px 28px;border-radius:40px;border:0;background:#2563eb;color:#fff;margin:14px 0}
+button.rec{background:#dc2626}button:disabled{opacity:.5}
+#txt{margin:14px auto;max-width:520px;text-align:left;background:#fff;border-radius:10px;padding:12px;min-height:40px;white-space:pre-wrap}
+.bad{color:#dc2626}.ok{color:#15803d}
+</style></head><body>
+<h2>YSR voice recorder</h2>
+<p id="msg">Press the button and speak. Malayalam, English or both.</p>
+<button id="b">🎙 Start recording</button>
+<div id="txt"></div>
+<p id="done" class="ok"></p>
+<script>
+(function () {
+  var p = new URLSearchParams(location.hash.slice(1)), T = p.get('t') || '', X = p.get('x') || '';
+  var b = document.getElementById('b'), msg = document.getElementById('msg'), txt = document.getElementById('txt'), done = document.getElementById('done');
+  var rec = null, chunks = [], stream = null, timer = null;
+  if (!T || !X) { msg.innerHTML = '<span class="bad">Open this page from the billing app (Voice assistant, then Record).</span>'; b.disabled = true; return; }
+  function post(fn, args) {
+    return fetch(X, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: T, fn: fn, args: args }) })
+      .then(function (r) { return r.json(); }).then(function (j) { if (!j.ok) throw new Error(j.error || 'Failed'); return j.v; });
+  }
+  function toB64(blob) { return new Promise(function (res, rej) { var f = new FileReader(); f.onload = function () { res(String(f.result).split(',')[1] || ''); }; f.onerror = rej; f.readAsDataURL(blob); }); }
+  function stop() { clearTimeout(timer); if (rec && rec.state !== 'inactive') rec.stop(); }
+  b.onclick = function () {
+    if (rec && rec.state === 'recording') { stop(); return; }
+    done.textContent = ''; txt.textContent = '';
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+      stream = s; chunks = [];
+      var type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].filter(function (t) { return window.MediaRecorder && MediaRecorder.isTypeSupported(t); })[0] || '';
+      rec = new MediaRecorder(s, type ? { mimeType: type } : undefined);
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = function () {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        b.className = ''; b.disabled = true; b.textContent = 'Writing it down…';
+        var mime = rec.mimeType || type || 'audio/webm', blob = new Blob(chunks, { type: mime });
+        toB64(blob).then(function (d) { return post('aiTranscribe', [d, mime]); }).then(function (r) {
+          txt.textContent = r.text || '(nothing heard)';
+          if (!r.text) throw new Error('Nothing was heard. Try again.');
+          return post('aiInboxPut', [r.text]);
+        }).then(function () { done.textContent = '✓ Sent. Go back to the billing app.'; msg.textContent = 'You can close this page.'; })
+          .catch(function (e) { done.className = 'bad'; done.textContent = e.message || String(e); })
+          .then(function () { b.disabled = false; b.textContent = '🎙 Record again'; });
+      };
+      rec.start(); b.className = 'rec'; b.textContent = '⏹ Stop'; msg.textContent = 'Listening… press Stop when done.';
+      timer = setTimeout(stop, 60000);
+    }).catch(function (e) { msg.innerHTML = '<span class="bad">The microphone is not allowed: ' + (e.name || e) + '. Allow it for this page and try again.</span>'; });
+  };
+})();
+</script></body></html>
